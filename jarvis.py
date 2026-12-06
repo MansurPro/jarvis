@@ -414,6 +414,40 @@ def text_loop(agent, tts):
             time.sleep(0.1)
 
 
+AGENT_PLIST = Path.home() / "Library" / "LaunchAgents" / "ai.jarvis.serve.plist"
+
+
+def launch_agent(serve_args, path=None):
+    """launchd job that keeps `jarvis.py --serve` running: started at login, restarted if it dies."""
+    return {
+        "Label": "ai.jarvis.serve",
+        "ProgramArguments": [sys.executable, str(Path(__file__).resolve()), "--serve", *serve_args],
+        "WorkingDirectory": str(Path(__file__).resolve().parent),
+        # launchd's PATH has no Homebrew, uv or claude; keep the one this was installed from
+        "EnvironmentVariables": {"PATH": path or os.environ.get("PATH", "/usr/bin:/bin")},
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "ThrottleInterval": 10,
+        "StandardOutPath": str(Path.home() / ".jarvis" / "serve.log"),
+        "StandardErrorPath": str(Path.home() / ".jarvis" / "serve.log"),
+    }
+
+
+def install(serve_args, remove=False):
+    import plistlib
+    domain = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{domain}/ai.jarvis.serve"], capture_output=True)
+    if remove:
+        AGENT_PLIST.unlink(missing_ok=True)
+        return print("Jarvis no longer starts at login.")
+    AGENT_PLIST.parent.mkdir(parents=True, exist_ok=True)
+    (Path.home() / ".jarvis").mkdir(exist_ok=True)
+    AGENT_PLIST.write_bytes(plistlib.dumps(launch_agent(serve_args)))
+    subprocess.run(["launchctl", "bootstrap", domain, str(AGENT_PLIST)], check=True)
+    print(f"Jarvis's phone backend now runs at login and restarts itself. Log: ~/.jarvis/serve.log\n"
+          f"Pairing QR code and HUD link: `tail -40 ~/.jarvis/serve.log`. Undo: uv run jarvis.py --uninstall")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--agent", choices=["claude", "codex"], default=os.getenv("JARVIS_AGENT", "claude"))
@@ -436,10 +470,15 @@ def main():
     ap.add_argument("--serve", action="store_true", help="run the backend for the Jarvis phone apps")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--public-url", help="URL phones use to reach this Mac, e.g. a Tailscale address")
+    ap.add_argument("--install", action="store_true", help="run --serve at login, restarting it if it dies")
+    ap.add_argument("--uninstall", action="store_true", help="undo --install")
     ap.add_argument("--job", nargs=3, metavar=("NAME", "DIR", "TASK"), help="run TASK in a detached background agent")
     args = ap.parse_args()
     if args.job:
         return spawn_job(*args.job, args.agent)
+    if args.install or args.uninstall:
+        extra = ["--port", str(args.port), "--model", args.model, "--cwd", args.cwd]
+        return install(extra + (["--public-url", args.public_url] if args.public_url else []), args.uninstall)
     if args.serve:
         import phone
         try:

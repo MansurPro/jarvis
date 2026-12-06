@@ -87,7 +87,9 @@ phone app ──"what's on my calendar?"──► jarvis.py --serve (Mac) ──
 uv run jarvis.py --serve
 ```
 
-It prints a QR code. Scan it with the phone's Camera app to pair; the phone needs to reach the Mac
+It prints a QR code. To keep it running without a terminal (started at login, restarted if it crashes),
+run `uv run jarvis.py --install` once (add `--public-url …` if you use one); the QR code is then in
+`~/.jarvis/serve.log`, and `--uninstall` undoes it. Scan it with the phone's Camera app to pair; the phone needs to reach the Mac
 (same Wi-Fi). Away from home, install [Tailscale](https://tailscale.com) on both and run
 `uv run jarvis.py --serve --public-url http://<mac-tailscale-ip>:8765`.
 
