@@ -18,7 +18,7 @@ Calendar, Mail; search the web; write and run code; and kick off long background
 * **Voice**: Kokoro-82M neural TTS, on-device, with a British male butler voice (`bm_george`). Try
   `--voice bm_lewis`, `bm_daniel` or `bm_fable`; `--voice Daniel` uses plain macOS `say`. Russian replies use macOS `Milena`.
 * **Barge-in**: say "hey Jarvis" while it's talking or working to cut it off.
-* **Memory**: "remember that my wife's name is Aziza" is kept in `~/.jarvis/memory.md` and known in every
+* **Memory**: "remember that I take my coffee black" is kept in `~/.jarvis/memory.md` and known in every
   later session, on the Mac and the phones. Edit or delete the file any time.
 * **Follow-up**: after a reply it keeps listening for 6 s, so you can keep talking without the wake word.
 * **Background jobs**: "hand this to a background Claude Code agent: …" starts a separate headless

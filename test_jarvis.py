@@ -19,8 +19,8 @@ from pathlib import Path
 from jarvis import memory_prompt
 m = Path(tempfile.mkdtemp()) / "memory.md"
 assert memory_prompt(m) == ""  # no file yet
-m.write_text("- Wife: Aziza\n")
-assert "Wife: Aziza" in memory_prompt(m)
+m.write_text("- Coffee: black\n")
+assert "Coffee: black" in memory_prompt(m)
 print("memory ok")
 
 from phone import tool_args  # Claude may nest phone-tool args, flatten them, or send a JSON string
