@@ -122,6 +122,9 @@ check battery, use the clipboard, and **run any of your Shortcuts** (the way to 
 Focus modes, settings and anything else Apple lets Shortcuts do). Calls and texts open filled in;
 iOS requires you to tap Call or Send yourself, and no app can replace Siri or read other apps' screens.
 
+Both apps speak with the same British Kokoro voice as the Mac (streamed from it sentence by sentence),
+falling back to the phone's own voice for Russian or when the Mac is unreachable.
+
 On both platforms, everything the Mac can do still works from the phone: "is my Mac's build done?",
 "play music on my Mac", "summarize the PDF in my Downloads".
 

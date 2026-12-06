@@ -86,7 +86,7 @@ struct ContentView: View {
                 SphereView(mode: mode) {
                     switch assistant.state {
                     case .listening: assistant.micLevel
-                    case .speaking: 0.3 + 0.18 * sin(Date().timeIntervalSinceReferenceDate * 11) // AVSpeech gives no samples
+                    case .speaking: assistant.voiceLevel >= 0 ? assistant.voiceLevel : 0.3 + 0.18 * sin(Date().timeIntervalSinceReferenceDate * 11) // AVSpeech gives no samples
                     default: 0
                     }
                 }

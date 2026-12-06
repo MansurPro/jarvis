@@ -17,8 +17,16 @@ final class Assistant: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var offline = false
     /// 0..1 loudness of your voice while listening; read by the sphere every frame (not @Published on purpose).
     var micLevel = 0.0
+    /// 0..1 loudness of the Mac voice while it plays; -1 while the iPhone's own voice talks (it gives no samples).
+    var voiceLevel = -1.0
 
     private let synth = AVSpeechSynthesizer()
+    // The Mac's Kokoro voice (the same British JARVIS as the Mac and the HUD): each sentence is fetched as soon as
+    // it arrives and played in order; the iPhone's own voice covers Russian and an unreachable Mac.
+    private var player: AVAudioPlayer?
+    private var voiceChain: Task<Void, Never>?
+    private var voiceGen = 0
+    private var voicePending = 0
     private let engine = AVAudioEngine()
     private var recognizer = SFSpeechRecognizer()
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -61,7 +69,7 @@ final class Assistant: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func micTapped() {
         switch state {
         case .listening: conversing = false; if macActive { finishMac(send: macVoiced >= 4) } else { finishListening() }
-        case .thinking, .speaking: cancelTurn(); synth.stopSpeaking(at: .immediate); startConversation()
+        case .thinking, .speaking: cancelTurn(); stopVoice(); startConversation()
         case .idle: startConversation()
         }
     }
@@ -91,7 +99,7 @@ final class Assistant: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
         if !speechOK || recognizer?.isAvailable != true { useMac = true }
         let mac = useMac
-        synth.stopSpeaking(at: .immediate)
+        stopVoice()
         stopEngine()
         do {
             let session = AVAudioSession.sharedInstance()
@@ -306,20 +314,61 @@ final class Assistant: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }()
 
     func speak(_ text: String) {
+        state = .speaking
+        status = "Speaking — tap to interrupt"
+        let gen = voiceGen, prev = voiceChain
+        let wav = Task { offline ? nil : await Backend.voice(text) }
+        voicePending += 1
+        voiceChain = Task { @MainActor in
+            await prev?.value
+            if let data = await wav.value, gen == voiceGen { await play(data, gen) }
+            else if gen == voiceGen { await systemSpeak(text, gen) }
+            guard gen == voiceGen else { return }
+            voicePending -= 1
+            followUp()
+        }
+    }
+
+    private func play(_ data: Data, _ gen: Int) async {
+        guard let p = try? AVAudioPlayer(data: data) else { return }
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+        }
+        try? session.setActive(true)
+        player = p
+        p.isMeteringEnabled = true
+        p.play()
+        while p.isPlaying, gen == voiceGen {
+            p.updateMeters()
+            voiceLevel = min(1, max(0, (Double(p.averagePower(forChannel: 0)) + 42) / 36))
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        voiceLevel = -1
+    }
+
+    private func systemSpeak(_ text: String, _ gen: Int) async {
         let u = AVSpeechUtterance(string: text)
         u.voice = text.range(of: "[а-яА-ЯёЁ]", options: .regularExpression) != nil ? AVSpeechSynthesisVoice(language: "ru-RU") : englishVoice
         u.rate = 0.52
-        state = .speaking
-        status = "Speaking — tap to interrupt"
         synth.speak(u)
+        try? await Task.sleep(for: .milliseconds(150)) // isSpeaking turns true a moment after speak()
+        while synth.isSpeaking, gen == voiceGen { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
-    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in self.followUp() }
+    private func stopVoice() {
+        voiceGen += 1
+        voicePending = 0
+        voiceChain = nil
+        player?.stop()
+        voiceLevel = -1
+        synth.stopSpeaking(at: .immediate)
     }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {}
 
     private func followUp() {
-        guard turnDone, !synth.isSpeaking, state != .listening else { return }
+        guard turnDone, voicePending == 0, state != .listening else { return }
         if conversing {
             Task { await listen() }
         } else {

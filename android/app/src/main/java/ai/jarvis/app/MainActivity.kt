@@ -7,7 +7,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.graphics.Typeface
@@ -40,6 +42,7 @@ import java.net.URL
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
@@ -66,6 +69,12 @@ class MainActivity : Activity() {
     @Volatile private var conn: HttpURLConnection? = null
     private var turnDone = true
     private var speaking = 0
+    // The Mac's Kokoro voice (same British JARVIS as everywhere else): one thread fetches ahead, one plays in order.
+    private val voiceFetch = Executors.newSingleThreadExecutor()
+    private val voicePlay = Executors.newSingleThreadExecutor()
+    @Volatile private var voiceGen = 0
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var voiceLevel = -1f // -1: system TTS is talking, no samples to show
     private var listenWhenReady = false
     private var ttsReady = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -110,6 +119,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         cancelTurn()
         recognizer?.destroy()
+        stopVoice()
         tts.shutdown()
         super.onDestroy()
     }
@@ -182,7 +192,7 @@ class MainActivity : Activity() {
             level = {
                 when (state) {
                     State.LISTENING -> micLevel
-                    State.SPEAKING -> 0.3f + 0.18f * kotlin.math.sin(System.nanoTime() / 9e7).toFloat() // TTS gives no samples
+                    State.SPEAKING -> if (voiceLevel >= 0) voiceLevel else 0.3f + 0.18f * kotlin.math.sin(System.nanoTime() / 9e7).toFloat() // system TTS gives no samples
                     else -> 0f
                 }
             }
@@ -292,7 +302,7 @@ class MainActivity : Activity() {
     private fun onMic() {
         when (state) {
             State.LISTENING -> { conversing = false; recognizer?.stopListening(); macListen = MAC_FINISH }
-            State.THINKING, State.SPEAKING -> { cancelTurn(); tts.stop(); startConversation() }
+            State.THINKING, State.SPEAKING -> { cancelTurn(); stopVoice(); startConversation() }
             State.IDLE -> startConversation()
         }
     }
@@ -396,7 +406,7 @@ class MainActivity : Activity() {
             askPermissions(); return
         }
         if (serverUrl.isEmpty()) { showSettings(); return }
-        tts.stop()
+        stopVoice()
         val options = recognizerOptions()
         val option = options[recognizerChoice.coerceAtMost(options.lastIndex)]
         if (option == "mac") return listenWithMac()
@@ -524,10 +534,75 @@ class MainActivity : Activity() {
     }
 
     private fun speak(text: String) {
-        tts.language = if (text.any { it in 'а'..'я' || it in 'А'..'Я' }) Locale("ru") else Locale.UK
         speaking++
         setState(State.SPEAKING)
+        val gen = voiceGen
+        val wav = voiceFetch.submit<ByteArray?> { if (offline) null else macVoice(text) }
+        voicePlay.execute {
+            val audio = try { wav.get() } catch (e: Exception) { null }
+            if (gen != voiceGen) return@execute // stopped meanwhile
+            if (audio == null) { runOnUiThread { systemSpeak(text) }; return@execute } // its listener counts it done
+            playWav(audio, gen)
+            runOnUiThread { if (gen == voiceGen) { speaking--; maybeFollowUp() } }
+        }
+    }
+
+    /** Kokoro WAV from the Mac, or null (Russian, no voice model, Mac unreachable) to use the phone's own voice. */
+    private fun macVoice(text: String): ByteArray? = try {
+        post("/speak", JSONObject().put("text", text)).run {
+            connectTimeout = 4000
+            if (responseCode == 200) inputStream.use { it.readBytes() } else null
+        }
+    } catch (e: Exception) { null }
+
+    /** 16-bit mono WAV, written in small chunks so the sphere can follow the voice and stop is instant. */
+    private fun playWav(wav: ByteArray, gen: Int) {
+        if (wav.size <= 44) return
+        val rate = (wav[24].toInt() and 0xff) or ((wav[25].toInt() and 0xff) shl 8) or ((wav[26].toInt() and 0xff) shl 16)
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2)
+            .build()
+        track = t
+        try {
+            t.play()
+            var i = 44
+            while (i < wav.size && gen == voiceGen) {
+                val n = min(2400, wav.size - i)
+                var sum = 0.0
+                for (k in i until i + n - 1 step 2) {
+                    val v = ((wav[k].toInt() and 0xff) or (wav[k + 1].toInt() shl 8)).toDouble()
+                    sum += v * v
+                }
+                voiceLevel = (sqrt(sum / (n / 2)) / 6000).toFloat().coerceAtMost(1f)
+                t.write(wav, i, n)
+                i += n
+            }
+            val frames = (wav.size - 44) / 2
+            val deadline = SystemClock.uptimeMillis() + 1000 + frames * 1000L / rate // a stalled audio device can't hang the turn
+            while (gen == voiceGen && t.playbackHeadPosition < frames && SystemClock.uptimeMillis() < deadline) { voiceLevel *= 0.8f; SystemClock.sleep(20) } // let the buffer drain
+            t.stop()
+        } catch (e: IllegalStateException) {
+        } finally {
+            t.release()
+            track = null
+            voiceLevel = -1f
+        }
+    }
+
+    private fun systemSpeak(text: String) {
+        tts.language = if (text.any { it in 'а'..'я' || it in 'А'..'Я' }) Locale("ru") else Locale.UK
         tts.speak(text, TextToSpeech.QUEUE_ADD, null, "u${System.nanoTime()}")
+    }
+
+    private fun stopVoice() {
+        voiceGen++
+        try { track?.pause(); track?.flush() } catch (e: IllegalStateException) {}
+        tts.stop()
+        speaking = 0
     }
 
     private fun maybeFollowUp() {

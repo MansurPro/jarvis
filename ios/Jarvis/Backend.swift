@@ -55,6 +55,15 @@ struct Backend {
         return (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The Mac's Kokoro voice as WAV, or nil (Russian, no voice model, Mac unreachable) to use the iPhone's own.
+    static func voice(_ text: String) async -> Data? {
+        guard var r = try? request("/speak", body: ["text": text]) else { return nil }
+        r.timeoutInterval = 8
+        guard let (data, resp) = try? await URLSession.shared.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
     @MainActor static func device() -> [String: Any] {
         let f = DateFormatter()
         f.dateFormat = "EEE yyyy-MM-dd HH:mm xxx"
