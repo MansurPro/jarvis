@@ -14,6 +14,15 @@ v.flush()
 assert said == ["Hello there, sir.", "The time is 3.5 hours past noon!", "Next"], said
 print("voice ok")
 
+import tempfile
+from pathlib import Path
+from jarvis import memory_prompt
+m = Path(tempfile.mkdtemp()) / "memory.md"
+assert memory_prompt(m) == ""  # no file yet
+m.write_text("- Wife: Aziza\n")
+assert "Wife: Aziza" in memory_prompt(m)
+print("memory ok")
+
 from phone import tool_args  # Claude may nest phone-tool args, flatten them, or send a JSON string
 assert tool_args({"action": "contacts", "query": "Kate"}) == {"query": "Kate"}
 assert tool_args({"action": "contacts", "args": {"query": "Kate"}}) == {"query": "Kate"}

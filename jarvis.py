@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 JOBS = Path.home() / ".jarvis" / "jobs"
+MEMORY = Path.home() / ".jarvis" / "memory.md"
 RUN_JOB = f"{sys.executable} {Path(__file__).resolve()} --job"
 
 SYSTEM = f"""You are JARVIS, the user's personal voice assistant running on their Mac, in the spirit of Tony Stark's AI: calm, capable, quietly witty, dry British understatement. Call the user "sir" occasionally, not every sentence.
@@ -41,7 +42,18 @@ Ask for a spoken yes before anything destructive, irreversible or outward-facing
 Long jobs (big coding tasks, research, anything over a minute or two) must not block the conversation. Hand them to a separate background agent, then tell the user it's running:
   {RUN_JOB} <short-name> <working-dir> "<detailed, self-contained task>"
 Add `--agent codex` to use Codex instead of Claude Code (when the user asks for Codex). The job announces itself aloud when finished; its log is {JOBS}/<short-name>.log. When asked how a job is going, read the log and summarize.
+
+Long-term memory lives in {MEMORY}, one fact per line, and survives restarts. When the user tells you something worth keeping (names, preferences, people, places, routines) or says "remember …", append a line with the shell and say "Noted." When asked to forget something, delete its line. Never store passwords, codes or card numbers.
 """
+
+
+def memory_prompt(path=MEMORY):
+    """What Jarvis remembers from earlier sessions, for the system prompt."""
+    facts = path.read_text().strip() if path.exists() else ""
+    return f"\nWhat you remember about the user:\n{facts}\n" if facts else ""
+
+
+SYSTEM += memory_prompt()
 
 HALLUCINATIONS = {"", "you", "thank you", "thanks for watching", "bye", "продолжение следует"}
 CANCEL = {"stop", "cancel", "never mind", "nevermind", "shut up", "стоп", "отмена", "хватит"}
