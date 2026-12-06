@@ -115,7 +115,15 @@ object Actions {
         }
         "battery" -> {
             val bm = ctx.getSystemService(BatteryManager::class.java)
-            "Battery ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%, ${if (bm.isCharging) "charging" else "not charging"}."
+            // isCharging is unreliable on some phones (Xiaomi says false while charging); the sticky broadcast isn't
+            val b = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            val plugged = (b?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+            val state = when (b?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+                BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+                BatteryManager.BATTERY_STATUS_FULL -> "full"
+                else -> if (plugged) "plugged in but not charging" else "not charging"
+            }
+            "Battery ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%, $state."
         }
         "clipboard_get" -> ctx.getSystemService(ClipboardManager::class.java).primaryClip
             ?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: "Clipboard is empty."
